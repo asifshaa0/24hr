@@ -31,7 +31,8 @@ import {
 } from '@/components/ui';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
-import { DASHBOARD_REFRESH_MS, MARKET_HOLIDAY_NOTE } from '@/lib/constants';
+import { DASHBOARD_REFRESH_MS } from '@/lib/constants';
+import { useT, useTranslatedMap } from '@/lib/i18n';
 import {
   formatIndianNumber,
   formatInr,
@@ -46,6 +47,7 @@ import {
   MarketMoversResponse,
   MarketNewsResponse,
   PortfolioResponse,
+  ResearchSummaryItem,
 } from '@/types/api';
 
 interface DashboardState {
@@ -54,12 +56,14 @@ interface DashboardState {
   news: MarketNewsResponse | null;
   portfolio: PortfolioResponse | null;
   activity: ActivityLogItem[];
+  latestReport: ResearchSummaryItem | null;
 }
 
 export const DashboardPage: React.FC = () => {
   const { user } = useAuth();
   const navigate = useNavigate();
   const palette = getChartPalette();
+  const { t } = useT();
 
   const [data, setData] = useState<DashboardState>({
     indices: null,
@@ -67,6 +71,7 @@ export const DashboardPage: React.FC = () => {
     news: null,
     portfolio: null,
     activity: [],
+    latestReport: null,
   });
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -84,14 +89,22 @@ export const DashboardPage: React.FC = () => {
     setError(null);
 
     try {
-      const [indices, movers, news, portfolio, activity] = await Promise.all([
+      const [indices, movers, news, portfolio, activity, reports] = await Promise.all([
         api.getMarketIndices(),
         api.getMarketMovers(),
         api.getMarketNews(6),
         api.getPortfolio(),
         api.getActivity(5),
+        api.listResearchReports().catch(() => []),
       ]);
-      setData({ indices, movers, news, portfolio, activity });
+      setData({
+        indices,
+        movers,
+        news,
+        portfolio,
+        activity,
+        latestReport: reports.length > 0 ? reports[0] : null,
+      });
       setLastUpdatedIso(indices.meta.as_of || new Date().toISOString());
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to load dashboard data.');
@@ -116,23 +129,28 @@ export const DashboardPage: React.FC = () => {
     lastUpdatedIso
   )} · may be delayed`;
 
+  const { tr } = useTranslatedMap([
+    ...(data.news?.items.flatMap((n) => [n.title, n.summary]) ?? []),
+    ...data.activity.map((a) => a.summary),
+  ]);
+
   return (
     <div className="space-y-6">
       {/* Header + Freshness */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <p className="text-xs font-semibold uppercase tracking-widest text-accent">
-            Indian Equity Research Desk
+            {t('dash.eyebrow')}
           </p>
           <h1 className="mt-1 font-display text-3xl tracking-tight text-ink sm:text-4xl">
-            Welcome back, {user?.displayName || 'Aarav'}
+            {t('dash.welcome')} {user?.displayName || 'Aarav'}
           </h1>
           <p className="mt-1 text-xs text-muted">{freshnessLabel}</p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
           <span className="rounded-full border border-border bg-surface px-3 py-1 text-[11px] text-muted">
-            Auto-refreshes every 60s
+            Auto-refreshes every 20s
           </span>
           <button
             type="button"
@@ -144,12 +162,12 @@ export const DashboardPage: React.FC = () => {
               className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`}
               aria-hidden
             />
-            <span>{refreshing ? 'Refreshing...' : 'Refresh'}</span>
+            <span>{refreshing ? t('common.refreshing') : t('common.refresh')}</span>
           </button>
         </div>
       </div>
 
-      <DisclaimerBanner compact extraNote={MARKET_HOLIDAY_NOTE} />
+      <DisclaimerBanner compact extraNote={t('disclaimer.holidayNote')} />
 
       {error && <ErrorState message={error} onRetry={() => void loadDashboard(false)} />}
 
@@ -195,7 +213,7 @@ export const DashboardPage: React.FC = () => {
 
           {data.portfolio && (
             <StatTile
-              label="Paper Portfolio"
+              label={t('dash.portfolio')}
               value={formatInr(data.portfolio.total_value)}
               delta={`${formatInr(data.portfolio.total_pnl)} (${formatSignedPct(
                 data.portfolio.total_pnl_pct
@@ -208,13 +226,30 @@ export const DashboardPage: React.FC = () => {
           )}
 
           <StatTile
-            label="Latest Citation Score"
-            value="96.4%"
-            delta="5 / 6 verified"
-            deltaPct={1}
-            subtitle="RELIANCE.NS · Shield clean"
-            badge={<Badge variant="verified" />}
-            onClick={() => navigate('/research?ticker=RELIANCE.NS')}
+            label={t('dash.citationScore')}
+            value={data.latestReport ? `${data.latestReport.citation_score}%` : '—'}
+            delta={
+              data.latestReport
+                ? `${data.latestReport.verified_claims} / ${data.latestReport.total_claims} verified`
+                : 'No reports yet'
+            }
+            deltaPct={data.latestReport ? 1 : 0}
+            subtitle={
+              data.latestReport
+                ? `${data.latestReport.ticker} · Shield clean`
+                : 'Run AI Research Desk for live citations'
+            }
+            badge={
+              <Badge
+                variant={data.latestReport ? 'verified' : 'neutral'}
+                label={data.latestReport ? 'Verified' : 'Ready'}
+              />
+            }
+            onClick={() =>
+              navigate(
+                `/research?ticker=${encodeURIComponent(data.latestReport?.ticker || 'RELIANCE.NS')}`
+              )
+            }
           />
         </div>
       )}
@@ -237,11 +272,10 @@ export const DashboardPage: React.FC = () => {
                     key={idxItem.symbol}
                     type="button"
                     onClick={() => setSelectedIndexIdx(idx)}
-                    className={`rounded-full px-3 py-1 text-xs font-medium transition ${
-                      selectedIndexIdx === idx
-                        ? 'bg-forest text-white'
-                        : 'text-muted hover:text-ink'
-                    }`}
+                    className={`rounded-full px-3 py-1 text-xs font-medium transition ${selectedIndexIdx === idx
+                      ? 'bg-forest text-white'
+                      : 'text-muted hover:text-ink'
+                      }`}
                   >
                     {idxItem.name}
                   </button>
@@ -301,31 +335,29 @@ export const DashboardPage: React.FC = () => {
             <SkeletonCard lines={6} />
           ) : (
             <Card
-              title="NIFTY 50 Movers"
+              title={t('dash.movers')}
               subtitle="Click any stock to open AI Research Desk"
               action={
                 <div className="inline-flex rounded-full border border-border bg-surface-soft p-0.5">
                   <button
                     type="button"
                     onClick={() => setMoversTab('gainers')}
-                    className={`rounded-full px-3 py-1 text-xs font-medium transition ${
-                      moversTab === 'gainers'
-                        ? 'bg-pastel-mint text-pastel-mint-text'
-                        : 'text-muted hover:text-ink'
-                    }`}
+                    className={`rounded-full px-3 py-1 text-xs font-medium transition ${moversTab === 'gainers'
+                      ? 'bg-pastel-mint text-pastel-mint-text'
+                      : 'text-muted hover:text-ink'
+                      }`}
                   >
-                    Gainers
+                    {t('dash.gainers')}
                   </button>
                   <button
                     type="button"
                     onClick={() => setMoversTab('losers')}
-                    className={`rounded-full px-3 py-1 text-xs font-medium transition ${
-                      moversTab === 'losers'
-                        ? 'bg-pastel-rose text-pastel-rose-text'
-                        : 'text-muted hover:text-ink'
-                    }`}
+                    className={`rounded-full px-3 py-1 text-xs font-medium transition ${moversTab === 'losers'
+                      ? 'bg-pastel-rose text-pastel-rose-text'
+                      : 'text-muted hover:text-ink'
+                      }`}
                   >
-                    Losers
+                    {t('dash.losers')}
                   </button>
                 </div>
               }
@@ -368,9 +400,8 @@ export const DashboardPage: React.FC = () => {
                               {formatInr(item.price, 2)}
                             </div>
                             <div
-                              className={`inline-flex items-center gap-1 text-xs font-semibold tabular-nums ${
-                                isUp ? 'text-positive' : 'text-danger'
-                              }`}
+                              className={`inline-flex items-center gap-1 text-xs font-semibold tabular-nums ${isUp ? 'text-positive' : 'text-danger'
+                                }`}
                             >
                               {isUp ? (
                                 <TrendingUp className="h-3 w-3" aria-hidden />
@@ -399,7 +430,7 @@ export const DashboardPage: React.FC = () => {
             <SkeletonCard lines={6} />
           ) : (
             <Card
-              title="Recent Market News"
+              title={t('dash.news')}
               subtitle="Verified headlines across Indian business press and exchanges"
               action={
                 <Link
@@ -427,7 +458,7 @@ export const DashboardPage: React.FC = () => {
                           rel="noreferrer"
                           className="group text-sm font-medium leading-snug text-ink hover:text-forest"
                         >
-                          <span>{news.title}</span>
+                          <span>{tr(news.title)}</span>
                           <ExternalLink
                             className="ml-1 inline h-3 w-3 opacity-60 group-hover:opacity-100"
                             aria-hidden
@@ -435,7 +466,7 @@ export const DashboardPage: React.FC = () => {
                         </a>
                       </div>
                       {news.summary && (
-                        <p className="mt-1 text-xs text-muted">{news.summary}</p>
+                        <p className="mt-1 text-xs text-muted">{tr(news.summary)}</p>
                       )}
                       <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-muted">
                         <span className="rounded-full border border-border bg-surface-soft px-2 py-0.5 font-medium text-ink">
@@ -470,7 +501,7 @@ export const DashboardPage: React.FC = () => {
             <SkeletonCard lines={6} />
           ) : (
             <Card
-              title="AI Activity Feed"
+              title={t('dash.activity')}
               subtitle="Per-request agent telemetry from ai_activity_log"
               action={
                 <Link
@@ -498,7 +529,7 @@ export const DashboardPage: React.FC = () => {
                         <AgentAvatar agent={item.agent} size="md" />
                         <div className="min-w-0">
                           <p className="text-xs font-medium leading-snug text-ink sm:text-sm">
-                            {item.summary}
+                            {tr(item.summary)}
                           </p>
                           <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px] text-muted">
                             <span className="font-mono">{item.model}</span>

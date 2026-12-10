@@ -9,21 +9,35 @@ export default defineConfig({
       '@': path.resolve(__dirname, './src'),
     },
   },
+  server: {
+    proxy: {
+      '/api': {
+        target: 'http://127.0.0.1:8000',
+        changeOrigin: true,
+      },
+    },
+  },
   build: {
+    chunkSizeWarningLimit: 700,
     rollupOptions: {
       output: {
         manualChunks(id) {
-          if (id.includes('node_modules')) {
-            if (id.includes('recharts') || id.includes('d3-')) {
-              return 'vendor-charts';
-            }
-            if (id.includes('@supabase')) {
+          const normalized = id.replace(/\\/g, '/');
+          if (normalized.includes('node_modules')) {
+            if (normalized.includes('/@supabase/')) {
               return 'vendor-supabase';
             }
-            if (id.includes('react-router') || id.includes('react-dom') || id.includes('/react/')) {
-              return 'vendor-react';
+<<<<<<< Updated upstream
+            if (
+              normalized.includes('/recharts/') ||
+              normalized.includes('/d3-') ||
+              normalized.includes('/victory-vendor/')
+            ) {
+              return 'vendor-charts';
             }
             return 'vendor';
+=======
+>>>>>>> Stashed changes
           }
         },
       },
@@ -33,5 +47,8 @@ export default defineConfig({
     environment: 'jsdom',
     globals: true,
     setupFiles: './src/test/setup.ts',
+    env: {
+      VITE_USE_MOCKS: 'true',
+    },
   },
 });
